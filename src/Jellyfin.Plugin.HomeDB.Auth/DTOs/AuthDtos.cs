@@ -18,4 +18,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.DTOs
 
     //Tokens que devuelve el login de HomeDB
     public record TokenResponseDto(string? AccessToken, string? RefreshToken);
+
+    //Persona de HomeDB a la que pertenece un token (GET api/users/me)
+    public record HomeDbUserDto(int Id, string Username, DateTime CreatedAt);
 }

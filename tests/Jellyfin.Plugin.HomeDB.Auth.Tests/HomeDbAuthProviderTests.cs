@@ -35,7 +35,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         [Fact]
         public async Task Authenticate_WhenCredentialsAreWrong_ThrowsAndDoesNotCreateTheAccount()
         {
-            _client.OnVerify = () => false;
+            _client.OnVerify = _ => null;
 
             await Assert.ThrowsAsync<AuthenticationException>(() => CreateProvider().Authenticate("ana", "mal", null));
 
@@ -45,7 +45,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         [Fact]
         public async Task Authenticate_WhenHomeDbIsUnavailable_DoesNotReportWrongCredentials()
         {
-            _client.OnVerify = () => throw new HomeDbUnavailableException("caído");
+            _client.OnVerify = _ => throw new HomeDbUnavailableException("caído");
 
             await Assert.ThrowsAsync<HomeDbUnavailableException>(() => CreateProvider().Authenticate("ana", "secreto", null));
 

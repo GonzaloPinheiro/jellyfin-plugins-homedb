@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Jellyfin.Plugin.HomeDB.Auth.Clients;
 using Jellyfin.Plugin.HomeDB.Auth.Configuration;
+using Jellyfin.Plugin.HomeDB.Auth.DTOs;
 using Jellyfin.Plugin.HomeDB.Auth.Exceptions;
 using Jellyfin.Plugin.HomeDB.Auth.Tests.Fakes;
 using Microsoft.Extensions.Logging;
@@ -20,11 +21,11 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         //--- Login ---
 
         [Fact]
-        public async Task VerifyCredentialsAsync_WhenLoginIsAccepted_ReturnsTrue()
+        public async Task VerifyCredentialsAsync_WhenLoginIsAccepted_ReturnsTheUser()
         {
-            bool result = await VerifyAsync();
+            HomeDbUserDto? result = await VerifyAsync();
 
-            Assert.True(result);
+            Assert.Equal(new HomeDbUserDto(5, "ana", new DateTime(2026, 10, 1, 10, 20, 30, DateTimeKind.Utc).AddMicroseconds(603045)), result);
             RecordedRequest login = _handler.Requests[0];
             Assert.Equal("http://api:8080/api/auth/login", login.Url);
             using JsonDocument body = JsonDocument.Parse(login.Body);
@@ -33,13 +34,13 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         }
 
         [Fact]
-        public async Task VerifyCredentialsAsync_WhenCredentialsAreWrong_ReturnsFalseAndDoesNotLogout()
+        public async Task VerifyCredentialsAsync_WhenCredentialsAreWrong_ReturnsNullAndDoesNothingElse()
         {
             _handler.OnLogin = () => FakeHomeDbHandler.Response(HttpStatusCode.Unauthorized);
 
-            bool result = await VerifyAsync();
+            HomeDbUserDto? result = await VerifyAsync();
 
-            Assert.False(result);
+            Assert.Null(result);
             Assert.Single(_handler.Requests);
         }
 
@@ -90,6 +91,36 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
             await Assert.ThrowsAsync<HomeDbUnavailableException>(() => VerifyAsync());
         }
 
+        //--- Datos de la persona ---
+
+        [Fact]
+        public async Task VerifyCredentialsAsync_AsksForTheUserWithItsToken()
+        {
+            await VerifyAsync();
+
+            RecordedRequest me = _handler.Requests[1];
+            Assert.Equal("http://api:8080/api/users/me", me.Url);
+            Assert.Equal("Bearer access-1", me.Authorization);
+        }
+
+        //Sin saber quién es no se puede entrar, pero la sesión de HomeDB se cierra igual
+        [Theory]
+        [InlineData(HttpStatusCode.Unauthorized, "")]
+        [InlineData(HttpStatusCode.InternalServerError, "")]
+        [InlineData(HttpStatusCode.OK, "<html></html>")]
+        [InlineData(HttpStatusCode.OK, """{"result":true,"data":null}""")]
+        [InlineData(HttpStatusCode.OK, """{"result":true,"data":{"username":"ana","createdAt":"2026-10-01T10:20:30Z"}}""")]
+        [InlineData(HttpStatusCode.OK, """{"result":true,"data":{"id":5,"createdAt":"2026-10-01T10:20:30Z"}}""")]
+        [InlineData(HttpStatusCode.OK, """{"result":true,"data":{"id":5,"username":"ana"}}""")]
+        public async Task VerifyCredentialsAsync_WhenUserIsNotAvailable_ThrowsAndClosesTheSession(HttpStatusCode statusCode, string body)
+        {
+            _handler.OnUser = () => FakeHomeDbHandler.Response(statusCode, body);
+
+            await Assert.ThrowsAsync<HomeDbUnavailableException>(() => VerifyAsync());
+
+            Assert.EndsWith("/api/auth/logout", _handler.Requests[^1].Url);
+        }
+
         //--- Dirección e IP ---
 
         [Theory]
@@ -116,11 +147,11 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         }
 
         [Fact]
-        public async Task VerifyCredentialsAsync_SendsTheDeviceIpInBothRequests()
+        public async Task VerifyCredentialsAsync_SendsTheDeviceIpInEveryRequest()
         {
             await VerifyAsync();
 
-            Assert.Equal(2, _handler.Requests.Count);
+            Assert.Equal(3, _handler.Requests.Count);
             Assert.All(_handler.Requests, r => Assert.Equal("192.168.1.50", r.ForwardedFor));
         }
 
@@ -131,7 +162,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         {
             await VerifyAsync();
 
-            RecordedRequest logout = _handler.Requests[1];
+            RecordedRequest logout = _handler.Requests[2];
             Assert.Equal("http://api:8080/api/auth/logout", logout.Url);
             Assert.Equal("Bearer access-1", logout.Authorization);
             using JsonDocument body = JsonDocument.Parse(logout.Body);
@@ -139,13 +170,13 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
         }
 
         [Fact]
-        public async Task VerifyCredentialsAsync_WhenLogoutFails_StillReturnsTrueAndLogsWarning()
+        public async Task VerifyCredentialsAsync_WhenLogoutFails_StillReturnsTheUserAndLogsWarning()
         {
             _handler.OnLogout = () => FakeHomeDbHandler.Response(HttpStatusCode.InternalServerError);
-            Assert.True(await VerifyAsync());
+            Assert.NotNull(await VerifyAsync());
 
             _handler.OnLogout = () => throw new HttpRequestException("Connection refused");
-            Assert.True(await VerifyAsync());
+            Assert.NotNull(await VerifyAsync());
 
             Assert.Equal(2, _logger.Entries.Count(e => e.Level == LogLevel.Warning));
             Assert.DoesNotContain(_logger.Entries, e => e.Message.Contains("secreto") || e.Message.Contains("access-1") || e.Message.Contains("refresh-1"));
@@ -153,7 +184,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
 
         //--- Utilidades ---
 
-        private Task<bool> VerifyAsync()
+        private Task<HomeDbUserDto?> VerifyAsync()
         {
             HomeDbClient client = new HomeDbClient(new HttpClient(_handler), () => _configuration, _logger);
 

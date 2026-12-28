@@ -1,6 +1,7 @@
 using System.Net;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.HomeDB.Auth.Clients;
+using Jellyfin.Plugin.HomeDB.Auth.DTOs;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Library;
@@ -72,8 +73,8 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Providers
             string homeDbUsername = user?.Username ?? username;
 
             IPAddress? deviceIp = _httpContextAccessor.HttpContext?.GetNormalizedRemoteIP();
-            bool isValid = await _homeDbClient.VerifyCredentialsAsync(homeDbUsername, password, deviceIp, CancellationToken.None);
-            if (!isValid)
+            HomeDbUserDto? homeDbUser = await _homeDbClient.VerifyCredentialsAsync(homeDbUsername, password, deviceIp, CancellationToken.None);
+            if (homeDbUser is null)
                 throw new AuthenticationException("Usuario o contraseña incorrectos.");
 
             if (user is null)
