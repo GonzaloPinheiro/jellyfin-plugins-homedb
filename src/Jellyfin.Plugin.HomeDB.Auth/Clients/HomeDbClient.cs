@@ -1,0 +1,133 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Jellyfin.Plugin.HomeDB.Auth.Configuration;
+using Jellyfin.Plugin.HomeDB.Auth.DTOs;
+using Jellyfin.Plugin.HomeDB.Auth.Exceptions;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.HomeDB.Auth.Clients
+{
+    /// <summary>
+    /// Cliente de la API de HomeDB. Los tokens no salen de aquí: solo se usan para cerrar la sesión que abre el login.
+    /// </summary>
+    public class HomeDbClient : IHomeDbClient
+    {
+        private const string UnexpectedResponseMessage = "La respuesta del login no es la de HomeDB. Revisa la dirección en los ajustes del plugin.";
+
+        //Variables y objetos globales
+        private readonly HttpClient _httpClient;
+        private readonly Func<PluginConfiguration> _getConfiguration;
+        private readonly ILogger<HomeDbClient> _logger;
+
+        //Constructores
+        public HomeDbClient(HttpClient httpClient, Func<PluginConfiguration> getConfiguration, ILogger<HomeDbClient> logger)
+        {
+            _httpClient = httpClient;
+            _getConfiguration = getConfiguration;
+            _logger = logger;
+        }
+
+        public async Task<bool> VerifyCredentialsAsync(string username, string password, IPAddress? deviceIp, CancellationToken cToken)
+        {
+            TokenResponseDto? tokens = await LoginAsync(username, password, deviceIp, cToken);
+
+            //HomeDB ha rechazado las credenciales
+            if (tokens is null)
+                return false;
+
+            //La sesión de HomeDB solo servía para comprobar la contraseña: se cierra para no dejarla abierta
+            await LogoutAsync(tokens, deviceIp, cToken);
+
+            return true;
+        }
+
+        //Devuelve los tokens de HomeDB, o null si las credenciales son incorrectas
+        private async Task<TokenResponseDto?> LoginAsync(string username, string password, IPAddress? deviceIp, CancellationToken cToken)
+        {
+            LoginRequestDto dto = new LoginRequestDto { Username = username, Password = password };
+            using HttpRequestMessage request = CreateRequest("api/auth/login", dto, deviceIp);
+
+            try
+            {
+                using HttpResponseMessage response = await _httpClient.SendAsync(request, cToken);
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                    return null;
+
+                if (response.StatusCode != HttpStatusCode.OK)
+                    throw new HomeDbUnavailableException(GetErrorMessage(response.StatusCode));
+
+                //Un 200 no basta: con la dirección mal puesta podría responder otra web
+                ApiResponseDto<TokenResponseDto>? body = await response.Content.ReadFromJsonAsync<ApiResponseDto<TokenResponseDto>>(cToken);
+                if (body is null || !body.Result || string.IsNullOrEmpty(body.Data?.AccessToken))
+                    throw new HomeDbUnavailableException(UnexpectedResponseMessage);
+
+                return body.Data;
+            }
+            catch (JsonException ex)
+            {
+                throw new HomeDbUnavailableException(UnexpectedResponseMessage, ex);
+            }
+            catch (HttpRequestException ex)
+            {
+                throw new HomeDbUnavailableException("No se ha podido conectar con HomeDB.", ex);
+            }
+            //HttpClient avisa así de que se ha agotado el tiempo de espera
+            catch (TaskCanceledException ex) when (!cToken.IsCancellationRequested)
+            {
+                throw new HomeDbUnavailableException("HomeDB ha tardado demasiado en responder.", ex);
+            }
+        }
+
+        //Si falla, solo se avisa: la contraseña ya está comprobada y la sesión caduca sola en HomeDB
+        private async Task LogoutAsync(TokenResponseDto tokens, IPAddress? deviceIp, CancellationToken cToken)
+        {
+            LogoutRequestDto dto = new LogoutRequestDto { RefreshToken = tokens.RefreshToken ?? string.Empty };
+            using HttpRequestMessage request = CreateRequest("api/auth/logout", dto, deviceIp);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+
+            try
+            {
+                using HttpResponseMessage response = await _httpClient.SendAsync(request, cToken);
+
+                if (!response.IsSuccessStatusCode)
+                    _logger.LogWarning("No se ha podido cerrar la sesión en HomeDB: ha respondido {StatusCode}.", (int)response.StatusCode);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogWarning(ex, "No se ha podido cerrar la sesión en HomeDB.");
+            }
+        }
+
+        private HttpRequestMessage CreateRequest(string path, object dto, IPAddress? deviceIp)
+        {
+            //La dirección se lee en cada petición para que un cambio en los ajustes se aplique sin reiniciar
+            string url = $"{_getConfiguration().HomeDbUrl.TrimEnd('/')}/{path}";
+            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                throw new HomeDbUnavailableException("La dirección de HomeDB no es válida. Revísala en los ajustes del plugin.");
+
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, uri)
+            {
+                Content = JsonContent.Create(dto, dto.GetType())
+            };
+
+            //Sin esta cabecera HomeDB vería a todos los usuarios con la IP de Jellyfin y compartirían el límite de intentos
+            if (deviceIp is not null)
+                request.Headers.Add("X-Forwarded-For", deviceIp.ToString());
+
+            return request;
+        }
+
+        private static string GetErrorMessage(HttpStatusCode statusCode)
+        {
+            return statusCode switch
+            {
+                HttpStatusCode.TooManyRequests => "HomeDB ha rechazado el login por demasiados intentos seguidos (429).",
+                HttpStatusCode.BadRequest => "HomeDB ha rechazado la petición (400). Comprueba que su host está en ALLOWED_HOSTS.",
+                _ => $"HomeDB ha respondido {(int)statusCode} al login."
+            };
+        }
+    }
+}

@@ -1,0 +1,16 @@
+using System.Net;
+using Jellyfin.Plugin.HomeDB.Auth.Exceptions;
+
+namespace Jellyfin.Plugin.HomeDB.Auth.Clients
+{
+    public interface IHomeDbClient
+    {
+        /// <summary>
+        /// Comprueba en HomeDB un usuario y su contraseña.
+        /// </summary>
+        /// <param name="deviceIp">IP del dispositivo que inicia sesión, para la auditoría y el límite de intentos de HomeDB.</param>
+        /// <returns>True si son correctos, false si HomeDB los rechaza.</returns>
+        /// <exception cref="HomeDbUnavailableException">HomeDB no ha podido comprobarlos.</exception>
+        Task<bool> VerifyCredentialsAsync(string username, string password, IPAddress? deviceIp, CancellationToken cToken);
+    }
+}
