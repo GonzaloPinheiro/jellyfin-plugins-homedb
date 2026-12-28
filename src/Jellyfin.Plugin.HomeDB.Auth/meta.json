@@ -1,0 +1,12 @@
+{
+  "guid": "0301d0e8-ba85-43f9-98bb-df4356af04ee",
+  "name": "HomeDB Auth",
+  "description": "Entra en Jellyfin con el usuario y la contraseña de HomeDB.",
+  "overview": "Inicio de sesión con HomeDB",
+  "owner": "GonzaloPinheiro",
+  "category": "Authentication",
+  "version": "1.0.0.0",
+  "targetAbi": "12.4.0.0",
+  "changelog": "Primera versión.",
+  "timestamp": "2026-12-28T00:00:00Z"
+}
