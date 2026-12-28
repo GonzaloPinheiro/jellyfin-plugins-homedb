@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.HomeDB.Auth.Clients;
 using Jellyfin.Plugin.HomeDB.Auth.Configuration;
 using Jellyfin.Plugin.HomeDB.Auth.Providers;
+using Jellyfin.Plugin.HomeDB.Auth.Services;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Plugins;
@@ -29,6 +30,10 @@ namespace Jellyfin.Plugin.HomeDB.Auth
                     //Renueva las conexiones por si HomeDB cambia de IP dentro de Docker
                     PooledConnectionLifetime = TimeSpan.FromMinutes(5)
                 });
+
+            serviceCollection.AddSingleton<UserLinkService>(_ => new UserLinkService(
+                () => Plugin.Instance!.Configuration,
+                () => Plugin.Instance!.SaveConfiguration()));
 
             serviceCollection.AddSingleton<IAuthenticationProvider, HomeDbAuthProvider>();
         }

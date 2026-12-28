@@ -30,6 +30,14 @@ namespace Jellyfin.Plugin.HomeDB.Auth
 
         public override string Description => "Entra en Jellyfin con el usuario y la contraseña de HomeDB.";
 
+        //La página de ajustes envía la configuración completa: se conservan los vínculos actuales
+        //para no perder los que se hayan guardado mientras estaba abierta
+        public override void UpdateConfiguration(BasePluginConfiguration configuration)
+        {
+            ((PluginConfiguration)configuration).UserLinks = Configuration.UserLinks;
+            base.UpdateConfiguration(configuration);
+        }
+
         //Página de configuración que Jellyfin muestra en su panel. Va incrustada en la DLL
         public IEnumerable<PluginPageInfo> GetPages()
         {

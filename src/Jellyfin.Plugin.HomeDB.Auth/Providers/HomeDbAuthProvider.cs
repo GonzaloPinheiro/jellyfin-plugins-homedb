@@ -2,6 +2,7 @@ using System.Net;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.HomeDB.Auth.Clients;
 using Jellyfin.Plugin.HomeDB.Auth.DTOs;
+using Jellyfin.Plugin.HomeDB.Auth.Services;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Library;
@@ -13,7 +14,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Providers
 {
     /// <summary>
     /// Proveedor de autenticación de Jellyfin que comprueba las credenciales en HomeDB.
-    /// La primera vez que alguien entra, le crea la cuenta de Jellyfin.
+    /// La primera vez que alguien entra, le crea la cuenta de Jellyfin y la vincula a su identificador de HomeDB.
     /// </summary>
     public class HomeDbAuthProvider : IAuthenticationProvider, IRequiresResolvedUser
     {
@@ -22,17 +23,20 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Providers
 
         //Variables y objetos globales
         private readonly IHomeDbClient _homeDbClient;
+        private readonly UserLinkService _userLinkService;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<HomeDbAuthProvider> _logger;
 
         //Constructores
         public HomeDbAuthProvider(IHomeDbClient homeDbClient,
+                                  UserLinkService userLinkService,
                                   IHttpContextAccessor httpContextAccessor,
                                   IServiceProvider serviceProvider,
                                   ILogger<HomeDbAuthProvider> logger)
         {
             _homeDbClient = homeDbClient;
+            _userLinkService = userLinkService;
             _httpContextAccessor = httpContextAccessor;
             _serviceProvider = serviceProvider;
             _logger = logger;
@@ -68,19 +72,18 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Providers
             if (user is not null && user.AuthenticationProviderId != ProviderId)
                 throw new AuthenticationException("La cuenta no usa HomeDB para iniciar sesión.");
 
-            //Jellyfin no distingue mayúsculas en los nombres y HomeDB sí. Con el nombre guardado,
-            //"Ana" no puede entrar en la cuenta de "ana"
-            string homeDbUsername = user?.Username ?? username;
-
-            IPAddress? deviceIp = _httpContextAccessor.HttpContext?.GetNormalizedRemoteIP();
-            HomeDbUserDto? homeDbUser = await _homeDbClient.VerifyCredentialsAsync(homeDbUsername, password, deviceIp, CancellationToken.None);
+            HomeDbUserDto? homeDbUser = await VerifyCredentialsAsync(username, password, user);
             if (homeDbUser is null)
                 throw new AuthenticationException("Usuario o contraseña incorrectos.");
 
-            if (user is null)
-                await CreateUserAsync(userManager, homeDbUsername);
+            User account = await GetAccountAsync(userManager, homeDbUser);
 
-            return new ProviderAuthenticationResult { Username = homeDbUsername };
+            //Jellyfin abre la sesión de resolvedUser aunque aquí se elija otra cuenta. Solo puede pasar
+            //si se ha renombrado durante este login: se rechaza para no entrar en una cuenta ajena
+            if (resolvedUser is not null && resolvedUser.Id != account.Id)
+                throw new AuthenticationException("La cuenta ha cambiado de nombre durante el inicio de sesión.");
+
+            return new ProviderAuthenticationResult { Username = homeDbUser.Username };
         }
 
         /// <summary>
@@ -91,8 +94,76 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Providers
             throw new MethodNotAllowedException("La contraseña se cambia en HomeDB.");
         }
 
-        //Crea la cuenta con los permisos por defecto de Jellyfin: ve todas las bibliotecas, no borra y no es Admin
-        private async Task CreateUserAsync(IUserManager userManager, string username)
+        //Devuelve la persona de HomeDB, o null si las credenciales son incorrectas
+        private async Task<HomeDbUserDto?> VerifyCredentialsAsync(string username, string password, User? user)
+        {
+            IPAddress? deviceIp = _httpContextAccessor.HttpContext?.GetNormalizedRemoteIP();
+
+            //Jellyfin no distingue mayúsculas en los nombres y HomeDB sí: se pregunta por el nombre guardado
+            string storedName = user?.Username ?? username;
+            HomeDbUserDto? homeDbUser = await _homeDbClient.VerifyCredentialsAsync(storedName, password, deviceIp, CancellationToken.None);
+
+            //Puede que en HomeDB haya cambiado solo las mayúsculas de su nombre: se prueba también con el tecleado
+            if (homeDbUser is null && storedName != username)
+                homeDbUser = await _homeDbClient.VerifyCredentialsAsync(username, password, deviceIp, CancellationToken.None);
+
+            return homeDbUser;
+        }
+
+        //Devuelve la cuenta de Jellyfin de esa persona. La crea si no tiene y la renombra si ha cambiado de nombre en HomeDB
+        private async Task<User> GetAccountAsync(IUserManager userManager, HomeDbUserDto homeDbUser)
+        {
+            Guid? linkedUserId = _userLinkService.FindJellyfinUserId(homeDbUser);
+            User? linkedUser = linkedUserId is null ? null : userManager.GetUserById(linkedUserId.Value);
+
+            if (linkedUser is not null)
+            {
+                //Un Admin ha decidido que esta cuenta entre de otra forma
+                if (linkedUser.AuthenticationProviderId != ProviderId)
+                    throw new AuthenticationException("La cuenta no usa HomeDB para iniciar sesión.");
+
+                if (linkedUser.Username != homeDbUser.Username)
+                    await RenameUserAsync(userManager, linkedUser, homeDbUser.Username);
+
+                return linkedUser;
+            }
+
+            User? user = userManager.GetUserByName(homeDbUser.Username);
+
+            if (user is null)
+            {
+                user = await CreateUserAsync(userManager, homeDbUser.Username);
+            }
+            else if (user.AuthenticationProviderId != ProviderId || _userLinkService.IsLinked(user.Id))
+            {
+                _logger.LogError("El usuario {Username} de HomeDB no puede entrar: la cuenta de Jellyfin con ese nombre es de otra persona.", homeDbUser.Username);
+                throw new AuthenticationException("La cuenta de Jellyfin con ese nombre es de otra persona.");
+            }
+
+            //La cuenta es nueva, o es de la versión 1.0.0, que no guardaba vínculos
+            _userLinkService.Link(homeDbUser, user.Id);
+
+            return user;
+        }
+
+        private async Task RenameUserAsync(IUserManager userManager, User user, string newUsername)
+        {
+            try
+            {
+                await userManager.RenameUser(user.Id, user.Username, newUsername);
+            }
+            catch (ArgumentException ex)
+            {
+                //El nombre nuevo ya lo usa otra cuenta o tiene caracteres que Jellyfin no admite
+                _logger.LogError(ex, "No se ha podido renombrar la cuenta de Jellyfin {OldUsername} a {NewUsername}.", user.Username, newUsername);
+                throw new AuthenticationException("No se ha podido renombrar la cuenta de Jellyfin.", ex);
+            }
+
+            _logger.LogInformation("Renombrada la cuenta de Jellyfin {OldUsername} a {NewUsername}, su nombre en HomeDB.", user.Username, newUsername);
+        }
+
+        //Crea la cuenta con los permisos por defecto de Jellyfin: ve todas las bibliotecas, no puede borrar contenido y no es Admin
+        private async Task<User> CreateUserAsync(IUserManager userManager, string username)
         {
             User user;
             try
@@ -120,6 +191,8 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Providers
             }
 
             _logger.LogInformation("Creada la cuenta de Jellyfin del usuario {Username} de HomeDB.", username);
+
+            return user;
         }
     }
 }

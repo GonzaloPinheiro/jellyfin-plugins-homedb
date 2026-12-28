@@ -21,6 +21,21 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests.Fakes
 
         public User? GetUserByName(string name) => Users.SingleOrDefault(u => u.NormalizedUsername == name.ToUpperInvariant());
 
+        public User? GetUserById(Guid id) => Users.SingleOrDefault(u => u.Id == id);
+
+        //Como Jellyfin: el nombre es único sin distinguir mayúsculas
+        public Task RenameUser(Guid userId, string oldName, string newName)
+        {
+            if (Users.Any(u => u.NormalizedUsername == newName.ToUpperInvariant() && u.Id != userId))
+                throw new ArgumentException($"A user with the name '{newName}' already exists.");
+
+            User user = Users.Single(u => u.Id == userId);
+            user.Username = newName;
+            user.NormalizedUsername = newName.ToUpperInvariant();
+
+            return Task.CompletedTask;
+        }
+
         public Task<User> CreateUserAsync(string name)
         {
             if (CreateError is not null)
@@ -48,9 +63,7 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests.Fakes
         public IEnumerable<User> GetUsers() => throw new NotImplementedException();
         public IEnumerable<Guid> GetUsersIds() => throw new NotImplementedException();
         public Task InitializeAsync() => throw new NotImplementedException();
-        public User? GetUserById(Guid id) => throw new NotImplementedException();
         public User? GetFirstUser() => throw new NotImplementedException();
-        public Task RenameUser(Guid userId, string oldName, string newName) => throw new NotImplementedException();
         public Task ResetPassword(Guid userId) => throw new NotImplementedException();
         public Task ChangePassword(Guid userId, string newPassword) => throw new NotImplementedException();
         public UserDto GetUserDto(User user, string? remoteEndPoint = null) => throw new NotImplementedException();
