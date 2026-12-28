@@ -20,13 +20,17 @@ sequenceDiagram
     D->>J: Usuario y contraseña
     J->>H: POST api/auth/login
     H-->>J: Correcto
+    J->>H: GET api/users/me
+    H-->>J: Identificador de la persona
     J->>H: POST api/auth/logout
-    Note over J: Crea la cuenta si es la primera vez
+    Note over J: Busca su cuenta, o la crea si es la primera vez
     J-->>D: Sesión de Jellyfin
 ```
 
 - La cuenta nueva ve todas las bibliotecas y puede descargar, pero no borrar. Ser Admin en HomeDB no la hace Admin en
   Jellyfin. Los permisos se cambian después en Jellyfin y se conservan.
+- El plugin recuerda qué cuenta es de cada persona por su identificador de HomeDB. Si alguien cambia de nombre en
+  HomeDB, su cuenta de Jellyfin se renombra y conserva su historial.
 - El plugin no guarda contraseñas y cierra la sesión de HomeDB en cuanto la comprueba.
 - Las cuentas locales de Jellyfin siguen funcionando con su propia contraseña.
 
@@ -64,17 +68,28 @@ Cuando HomeDB no puede comprobar la contraseña, Jellyfin solo muestra un error 
 | `No se ha podido conectar con HomeDB` | HomeDB está apagado, o los dos contenedores no comparten red |
 | `HomeDB ha rechazado la petición (400)` | Falta el host en `ALLOWED_HOSTS` |
 | `demasiados intentos seguidos (429)` | HomeDB limita los intentos por IP: espera un minuto |
-| `La respuesta del login no es la de HomeDB` | La dirección apunta a otro servicio |
+| `La respuesta no es la de HomeDB` | La dirección apunta a otro servicio |
 | `Jellyfin no admite el nombre de usuario` | Jellyfin solo admite letras, números, espacios y `- ' . _ @ +` |
+| `la cuenta de Jellyfin con ese nombre es de otra persona` | Ver «Nombres reutilizados» |
+| `No se ha podido renombrar la cuenta` | Otra cuenta de Jellyfin ya usa el nombre nuevo, o tiene caracteres no admitidos |
 
 Si Jellyfin está detrás de un proxy, añádelo en **Redes → Proxies conocidos**. Si no, HomeDB verá a todos con la IP del
 proxy y compartirán el límite de intentos.
 
+### Nombres reutilizados
+
+Si alguien coge en HomeDB el nombre que antes tenía otra persona, el plugin no le deja entrar en la cuenta ajena:
+
+- Si la dueña anterior sigue en HomeDB, basta con que entre una vez en Jellyfin con su nombre nuevo.
+- Si ya no está en HomeDB, borra su cuenta de Jellyfin.
+
 ### Limitaciones
 
 - Borrar a alguien en HomeDB, o cambiarle la contraseña, no cierra las sesiones que tenga abiertas en Jellyfin.
-- Si alguien cambia de nombre en HomeDB, se le crea otra cuenta en Jellyfin. Borra la antigua: quien use después ese
-  nombre entraría en ella.
+- Los nombres mandan desde HomeDB: si renombras una de estas cuentas en Jellyfin, recupera su nombre en el siguiente login.
+- Si recreas desde cero la base de datos de HomeDB, las cuentas dejan de reconocerse, aunque los nombres sean los mismos.
+  Para volver a vincularlas, para Jellyfin y borra la sección `UserLinks` de
+  `plugins/configurations/Jellyfin.Plugin.HomeDB.Auth.xml`.
 - Una cuenta creada por el plugin no tiene contraseña en Jellyfin. Si le cambias el proveedor a «Default», ponle una:
   hasta entonces se podría entrar con la contraseña vacía.
 
