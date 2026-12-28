@@ -55,7 +55,7 @@ ALLOWED_HOSTS=homedb.example.com;api
 **4.** Reinicia Jellyfin y HomeDB.
 
 **5.** En Jellyfin, abre **Panel de control → Complementos → HomeDB Auth** y revisa la dirección de HomeDB. Por defecto es
-`http://api:8080`.
+`http://api:8080`. El botón **Probar conexión** dice si responde y, si no, qué falla. No hace falta guardar antes.
 
 Conserva una cuenta de administrador local en Jellyfin: es la única que puede entrar si HomeDB no responde.
 

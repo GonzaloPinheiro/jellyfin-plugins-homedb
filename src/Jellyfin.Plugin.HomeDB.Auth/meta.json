@@ -5,8 +5,8 @@
   "overview": "Inicio de sesión con HomeDB",
   "owner": "GonzaloPinheiro",
   "category": "Authentication",
-  "version": "1.1.0.0",
+  "version": "1.2.0.0",
   "targetAbi": "12.4.0.0",
-  "changelog": "Reconoce a cada persona por su identificador de HomeDB: los cambios de nombre conservan la cuenta.",
+  "changelog": "Botón para probar la conexión con HomeDB en la página de ajustes.",
   "timestamp": "2026-12-28T00:00:00Z"
 }
