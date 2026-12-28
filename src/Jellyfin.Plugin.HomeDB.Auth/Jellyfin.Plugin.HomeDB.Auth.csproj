@@ -4,7 +4,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Version>1.0.0.0</Version>
   </PropertyGroup>
+
+  <!-- La página de configuración va dentro de la DLL -->
+  <ItemGroup>
+    <EmbeddedResource Include="Configuration\configPage.html" />
+  </ItemGroup>
 
   <!-- Solo para compilar: en ejecución estas DLL las pone Jellyfin. La versión debe coincidir con la del servidor. -->
   <ItemGroup>

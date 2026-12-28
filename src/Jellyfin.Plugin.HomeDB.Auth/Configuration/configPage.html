@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <title>HomeDB Auth</title>
+</head>
+<body>
+    <div id="HomeDbAuthConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+        <div data-role="content">
+            <div class="content-primary">
+                <form id="HomeDbAuthConfigForm">
+                    <h1>HomeDB Auth</h1>
+                    <div class="inputContainer">
+                        <input id="HomeDbUrl" type="url" is="emby-input" label="Dirección de HomeDB" required pattern="https?://.+">
+                        <div class="fieldDescription">
+                            Dirección de la API vista desde el servidor de Jellyfin, por ejemplo <code>http://api:8080</code>.
+                        </div>
+                    </div>
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                            <span>Guardar</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            (function () {
+                //El mismo identificador que Plugin.PluginId
+                const pluginId = '0301d0e8-ba85-43f9-98bb-df4356af04ee';
+                const page = document.querySelector('#HomeDbAuthConfigPage');
+
+                //Al abrir la página se cargan los ajustes guardados
+                page.addEventListener('pageshow', async function () {
+                    Dashboard.showLoadingMsg();
+                    try {
+                        const config = await ApiClient.getPluginConfiguration(pluginId);
+                        page.querySelector('#HomeDbUrl').value = config.HomeDbUrl;
+                    } finally {
+                        Dashboard.hideLoadingMsg();
+                    }
+                });
+
+                //Guardar: se parte de los ajustes actuales para no perder los que no están en el formulario
+                page.querySelector('#HomeDbAuthConfigForm').addEventListener('submit', async function (event) {
+                    event.preventDefault();
+                    Dashboard.showLoadingMsg();
+                    try {
+                        const config = await ApiClient.getPluginConfiguration(pluginId);
+                        config.HomeDbUrl = page.querySelector('#HomeDbUrl').value.trim();
+                        const result = await ApiClient.updatePluginConfiguration(pluginId, config);
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                    } catch (error) {
+                        Dashboard.hideLoadingMsg();
+                        Dashboard.alert('No se han podido guardar los ajustes.');
+                    }
+                });
+            })();
+        </script>
+    </div>
+</body>
+</html>
