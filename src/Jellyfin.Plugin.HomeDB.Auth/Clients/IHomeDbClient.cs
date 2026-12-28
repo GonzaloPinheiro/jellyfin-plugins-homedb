@@ -13,5 +13,11 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Clients
         /// <returns>La persona de HomeDB a la que pertenecen, o null si HomeDB los rechaza.</returns>
         /// <exception cref="HomeDbUnavailableException">HomeDB no ha podido comprobarlos.</exception>
         Task<HomeDbUserDto?> VerifyCredentialsAsync(string username, string password, IPAddress? deviceIp, CancellationToken cToken);
+
+        /// <summary>
+        /// Comprueba que HomeDB responde en esa dirección. No envía credenciales ni usa la dirección guardada.
+        /// </summary>
+        /// <exception cref="HomeDbUnavailableException">No responde o no es HomeDB. El mensaje explica el motivo.</exception>
+        Task TestConnectionAsync(string homeDbUrl, CancellationToken cToken);
     }
 }

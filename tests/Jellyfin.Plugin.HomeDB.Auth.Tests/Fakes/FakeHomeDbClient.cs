@@ -17,5 +17,8 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests.Fakes
 
             return Task.FromResult(OnVerify(username));
         }
+
+        //No lo usa el proveedor
+        public Task TestConnectionAsync(string homeDbUrl, CancellationToken cToken) => throw new NotImplementedException();
     }
 }

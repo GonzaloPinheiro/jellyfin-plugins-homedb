@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Jellyfin.Plugin.HomeDB.Auth.Clients;
 using Jellyfin.Plugin.HomeDB.Auth.Configuration;
@@ -182,13 +183,77 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Tests
             Assert.DoesNotContain(_logger.Entries, e => e.Message.Contains("secreto") || e.Message.Contains("access-1") || e.Message.Contains("refresh-1"));
         }
 
+        //--- Probar conexión ---
+
+        [Fact]
+        public async Task TestConnectionAsync_WhenHomeDbAnswers_UsesTheGivenUrlWithoutCredentials()
+        {
+            _handler.OnUser = () => Unauthorized("Bearer");
+
+            await CreateClient().TestConnectionAsync("http://otro:9000/", CancellationToken.None);
+
+            RecordedRequest request = Assert.Single(_handler.Requests);
+            Assert.Equal("http://otro:9000/api/users/me", request.Url);
+            Assert.Null(request.Authorization);
+            Assert.Empty(request.Body);
+        }
+
+        [Fact]
+        public async Task TestConnectionAsync_WhenHostIsNotAllowed_SaysIt()
+        {
+            _handler.OnUser = () => FakeHomeDbHandler.Response(HttpStatusCode.BadRequest);
+
+            Assert.Contains("ALLOWED_HOSTS", await GetTestErrorAsync("http://api:8080"));
+        }
+
+        [Fact]
+        public async Task TestConnectionAsync_WhenAnotherServerAnswers_SaysItIsNotHomeDb()
+        {
+            _handler.OnUser = () => FakeHomeDbHandler.Response(HttpStatusCode.OK, "<html></html>");
+            Assert.Contains("no parece HomeDB", await GetTestErrorAsync("http://api:8080"));
+
+            _handler.OnUser = () => Unauthorized("Basic");
+            Assert.Contains("no parece HomeDB", await GetTestErrorAsync("http://api:8080"));
+        }
+
+        [Fact]
+        public async Task TestConnectionAsync_WhenThereIsNoConnection_SaysTheReason()
+        {
+            _handler.OnUser = () => throw new HttpRequestException("Connection refused");
+            Assert.Contains("No se ha podido conectar", await GetTestErrorAsync("http://api:8080"));
+
+            _handler.OnUser = () => throw new TaskCanceledException();
+            Assert.Contains("demasiado", await GetTestErrorAsync("http://api:8080"));
+
+            Assert.Contains("no es válida", await GetTestErrorAsync("api:8080"));
+        }
+
         //--- Utilidades ---
+
+        private static HttpResponseMessage Unauthorized(string scheme)
+        {
+            HttpResponseMessage response = FakeHomeDbHandler.Response(HttpStatusCode.Unauthorized);
+            response.Headers.WwwAuthenticate.Add(new AuthenticationHeaderValue(scheme));
+
+            return response;
+        }
+
+        private async Task<string> GetTestErrorAsync(string homeDbUrl)
+        {
+            HomeDbUnavailableException ex = await Assert.ThrowsAsync<HomeDbUnavailableException>(
+                () => CreateClient().TestConnectionAsync(homeDbUrl, CancellationToken.None));
+
+            return ex.Message;
+        }
+
+        private HomeDbClient CreateClient()
+        {
+            return new HomeDbClient(new HttpClient(_handler), () => _configuration, _logger);
+        }
 
         private Task<HomeDbUserDto?> VerifyAsync()
         {
-            HomeDbClient client = new HomeDbClient(new HttpClient(_handler), () => _configuration, _logger);
-
-            return client.VerifyCredentialsAsync("ana", "secreto", DeviceIp, CancellationToken.None);
+            return CreateClient().VerifyCredentialsAsync("ana", "secreto", DeviceIp, CancellationToken.None);
         }
     }
 }

@@ -20,6 +20,10 @@
                         <button is="emby-button" type="submit" class="raised button-submit block emby-button">
                             <span>Guardar</span>
                         </button>
+                        <button id="HomeDbTestButton" is="emby-button" type="button" class="raised block emby-button">
+                            <span>Probar conexión</span>
+                        </button>
+                        <div id="HomeDbTestResult" class="fieldDescription" role="status"></div>
                     </div>
                 </form>
             </div>
@@ -40,6 +44,36 @@
                     } finally {
                         Dashboard.hideLoadingMsg();
                     }
+                });
+
+                //Probar conexión: la prueba la hace el servidor de Jellyfin, con la dirección escrita y sin guardarla
+                page.querySelector('#HomeDbTestButton').addEventListener('click', async function () {
+                    if (!page.querySelector('#HomeDbAuthConfigForm').reportValidity()) {
+                        return;
+                    }
+
+                    const resultText = page.querySelector('#HomeDbTestResult');
+                    resultText.textContent = '';
+                    Dashboard.showLoadingMsg();
+                    try {
+                        const result = await ApiClient.ajax({
+                            type: 'POST',
+                            url: ApiClient.getUrl('HomeDbAuth/TestConnection'),
+                            data: JSON.stringify({ HomeDbUrl: page.querySelector('#HomeDbUrl').value.trim() }),
+                            contentType: 'application/json',
+                            dataType: 'json'
+                        });
+                        resultText.textContent = (result.Success ? '✓ ' : '✗ ') + result.Message;
+                    } catch (error) {
+                        resultText.textContent = '✗ No se ha podido hacer la prueba.';
+                    } finally {
+                        Dashboard.hideLoadingMsg();
+                    }
+                });
+
+                //Al cambiar la dirección, el resultado anterior deja de valer
+                page.querySelector('#HomeDbUrl').addEventListener('input', function () {
+                    page.querySelector('#HomeDbTestResult').textContent = '';
                 });
 
                 //Guardar: se parte de los ajustes actuales para no perder los que no están en el formulario

@@ -48,6 +48,23 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Clients
             }
         }
 
+        public async Task TestConnectionAsync(string homeDbUrl, CancellationToken cToken)
+        {
+            //Se pide un endpoint protegido sin sesión: no gasta intentos de login ni deja rastro en la auditoría.
+            //No se usa /health porque Jellyfin responde lo mismo que HomeDB
+            using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, BuildUri(homeDbUrl, "api/users/me"));
+            using HttpResponseMessage response = await SendAsync(request, cToken);
+
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+                throw new HomeDbUnavailableException(GetErrorMessage(response.StatusCode));
+
+            //HomeDB rechaza la petición pidiendo un token
+            bool isHomeDb = response.StatusCode == HttpStatusCode.Unauthorized
+                && response.Headers.WwwAuthenticate.Any(h => h.Scheme == "Bearer");
+            if (!isHomeDb)
+                throw new HomeDbUnavailableException($"Hay un servidor en esa dirección, pero no parece HomeDB (ha respondido {(int)response.StatusCode}).");
+        }
+
         //Devuelve los tokens de HomeDB, o null si las credenciales son incorrectas
         private async Task<TokenResponseDto?> LoginAsync(string username, string password, IPAddress? deviceIp, CancellationToken cToken)
         {
@@ -81,19 +98,19 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Clients
             return user;
         }
 
-        //Envía la petición y devuelve la respuesta de HomeDB, o null si responde 401
+        //Envía la petición y devuelve el contenido de la respuesta de HomeDB, o null si responde 401
         private async Task<ApiResponseDto<T>?> SendAsync<T>(HttpRequestMessage request, CancellationToken cToken)
         {
+            using HttpResponseMessage response = await SendAsync(request, cToken);
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                return null;
+
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw new HomeDbUnavailableException(GetErrorMessage(response.StatusCode));
+
             try
             {
-                using HttpResponseMessage response = await _httpClient.SendAsync(request, cToken);
-
-                if (response.StatusCode == HttpStatusCode.Unauthorized)
-                    return null;
-
-                if (response.StatusCode != HttpStatusCode.OK)
-                    throw new HomeDbUnavailableException(GetErrorMessage(response.StatusCode));
-
                 //Un 200 no basta: con la dirección mal puesta podría responder otra web
                 ApiResponseDto<T>? body = await response.Content.ReadFromJsonAsync<ApiResponseDto<T>>(cToken);
                 if (body is null || !body.Result)
@@ -104,6 +121,15 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Clients
             catch (JsonException ex)
             {
                 throw new HomeDbUnavailableException(UnexpectedResponseMessage, ex);
+            }
+        }
+
+        //Envía la petición y traduce los fallos de conexión
+        private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cToken)
+        {
+            try
+            {
+                return await _httpClient.SendAsync(request, cToken);
             }
             catch (HttpRequestException ex)
             {
@@ -140,17 +166,22 @@ namespace Jellyfin.Plugin.HomeDB.Auth.Clients
         private HttpRequestMessage CreateRequest(HttpMethod method, string path, IPAddress? deviceIp)
         {
             //La dirección se lee en cada petición para que un cambio en los ajustes se aplique sin reiniciar
-            string url = $"{_getConfiguration().HomeDbUrl.TrimEnd('/')}/{path}";
-            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                throw new HomeDbUnavailableException("La dirección de HomeDB no es válida. Revísala en los ajustes del plugin.");
-
-            HttpRequestMessage request = new HttpRequestMessage(method, uri);
+            HttpRequestMessage request = new HttpRequestMessage(method, BuildUri(_getConfiguration().HomeDbUrl, path));
 
             //Sin esta cabecera HomeDB vería a todos los usuarios con la IP de Jellyfin y compartirían el límite de intentos
             if (deviceIp is not null)
                 request.Headers.Add("X-Forwarded-For", deviceIp.ToString());
 
             return request;
+        }
+
+        private static Uri BuildUri(string homeDbUrl, string path)
+        {
+            string url = $"{homeDbUrl.TrimEnd('/')}/{path}";
+            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                throw new HomeDbUnavailableException("La dirección de HomeDB no es válida. Revísala en los ajustes del plugin.");
+
+            return uri;
         }
 
         private static string GetErrorMessage(HttpStatusCode statusCode)
